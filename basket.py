@@ -11,9 +11,9 @@ from aiogram.types import LabeledPrice
 from info import Form
 from aiogram.filters import StateFilter
 import os
+import json
 from aiogram.types import FSInputFile
 load_dotenv()
-import sqlite3
 
 Token = os.getenv("BOT_TOKEN")
 dp = Dispatcher()
@@ -29,7 +29,6 @@ ADMIN_ID = 5467012252
 
 BETS = {"bet_1": (1, 9), "bet_2": (2, 8), "bet_3": (3, 7), "bet_4": (4, 6)}
 
-# Соответствие значений слот-машины Telegram выигрышным комбинациям
 SLOTS_WINS = {
     64: "7️⃣7️⃣7️⃣ (джекпот)",
     43: "🍋🍋🍋 (три лимона)",
@@ -37,73 +36,76 @@ SLOTS_WINS = {
     1:  "🅱️🅱️🅱️ (три бара)",
 }
 
-# --- БД ---
+USERS_FILE = "users.json"
+
+# --- РАБОТА С JSON ---
 def init_db():
-    conn = sqlite3.connect("bot.db")
-    cur = conn.cursor()
-    cur.execute("""CREATE TABLE IF NOT EXISTS users (
-        user_id INTEGER PRIMARY KEY,
-        username TEXT,
-        referrer_id INTEGER,
-        invited INTEGER DEFAULT 0,
-        zayavka_sent INTEGER DEFAULT 0)""")
+    if not os.path.exists(USERS_FILE):
+        with open(USERS_FILE, "w", encoding="utf-8") as f:
+            json.dump({}, f)
 
-    cur.execute("PRAGMA table_info(users)")
-    columns = [col[1] for col in cur.fetchall()]
-    if "free_ball_used" not in columns:
-        cur.execute("ALTER TABLE users ADD COLUMN free_ball_used INTEGER DEFAULT 0")
+def load_users():
+    if not os.path.exists(USERS_FILE):
+        return {}
+    with open(USERS_FILE, "r", encoding="utf-8") as f:
+        try:
+            return json.load(f)
+        except json.JSONDecodeError:
+            return {}
 
-    conn.commit()
-    conn.close()
+def save_users(users):
+    with open(USERS_FILE, "w", encoding="utf-8") as f:
+        json.dump(users, f, ensure_ascii=False, indent=4)
 
 def add_user(user_id, username, referrer_id=None):
-    conn = sqlite3.connect("bot.db")
-    cur = conn.cursor()
-    cur.execute("""INSERT OR IGNORE INTO users (user_id, referrer_id, username) VALUES (?,?,?)""", (user_id, referrer_id, username))
-    conn.commit()
-    conn.close()
+    users = load_users()
+    uid = str(user_id)
+    if uid not in users:
+        users[uid] = {
+            "username": username,
+            "referrer_id": referrer_id,
+            "invited": 0,
+            "zayavka_sent": 0,
+            "free_ball_used": 0
+        }
+    else:
+        users[uid]["username"] = username
+    save_users(users)
 
 def get_user(user_id):
-    conn = sqlite3.connect("bot.db")
-    cur = conn.cursor()
-    cur.execute("""SELECT * FROM users WHERE user_id = ?""", (user_id,))
-    row = cur.fetchone()
-    conn.close()
-    return row
+    users = load_users()
+    return users.get(str(user_id))
 
 def has_used_free_ball(user_id):
-    conn = sqlite3.connect("bot.db")
-    cur = conn.cursor()
-    cur.execute("SELECT free_ball_used FROM users WHERE user_id = ?", (user_id,))
-    row = cur.fetchone()
-    conn.close()
-    if row and row[0] == 1:
+    user = get_user(user_id)
+    if user and user.get("free_ball_used") == 1:
         return True
     return False
 
 def set_used_free_ball(user_id):
-    conn = sqlite3.connect("bot.db")
-    cur = conn.cursor()
-    cur.execute("UPDATE users SET free_ball_used = 1 WHERE user_id = ?", (user_id,))
-    conn.commit()
-    conn.close()
+    users = load_users()
+    uid = str(user_id)
+    if uid in users:
+        users[uid]["free_ball_used"] = 1
+        save_users(users)
 
 def invite_user(user_id):
-    conn = sqlite3.connect("bot.db")
-    cur = conn.cursor()
-    cur.execute("""UPDATE users SET invited = invited + 1 WHERE user_id = ?""", (user_id,))
-    conn.commit()
-    conn.close()
+    users = load_users()
+    uid = str(user_id)
+    if uid in users:
+        users[uid]["invited"] = users[uid].get("invited", 0) + 1
+        save_users(users)
 
 # --- КЛАВИАТУРЫ ---
 @router.message(Command("testboms"))
 async def test_boms_def(message:Message):
-    await message.answer("Нажми кнопку:",test_bobs_kb)
+    await message.answer("Нажми кнопку:", test_bobs_kb)
 
 def test_bobs_kb():
     return InlineKeyboardMarkup(
         inline_keyboard=[InlineKeyboardButton(text="⬜", callback_data="test_callback_bombs")]
     )
+
 def sub_check_kb():
     return InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text="Проверить подписку", callback_data="sub_check")]]
@@ -226,9 +228,9 @@ async def pay_basket4(callback_query):
 # --- БЕСПЛАТНЫЙ БРОСОК ---
 @router.callback_query(F.data == "free_ball_menu")
 async def callback_free_ball_menu(callback_query):
-    await callback_query.answer() 
+    await callback_query.answer()
     photo = FSInputFile("IMG_20261212_162408.jpg")
-    await callback_query.message.answer_photo(  
+    await callback_query.message.answer_photo(
         photo=photo,
         caption=(
             "🎁 <b>Бонус от Рика!</b>\n\n"
@@ -238,32 +240,21 @@ async def callback_free_ball_menu(callback_query):
         reply_markup=sub_check_kb(),
         parse_mode="HTML"
     )
-    
-@router.message(Command("free_ball"))
-async def free_ball_def(message: Message):
-    photo = FSInputFile("IMG_20261212_162408.jpg")
-    await message.answer_photo(
-        photo=photo,
-        caption=
-        "🎁 <b>Бонус от Рика!</b>\n\n"
-        "Подпишись на наш канал (https://t.me/basket_channel_xdxd) и получи <b>1 бесплатный бросок</b> в подарок.\n"
-        "Нажми кнопку ниже, чтобы проверить подписку и испытать удачу!",
-        reply_markup=sub_check_kb(),
-        parse_mode ="HTML"
-    )
 
 @router.message(Command("free_ball"))
 async def free_ball_def(message: Message):
     photo = FSInputFile("IMG_20261212_162408.jpg")
     await message.answer_photo(
         photo=photo,
-        caption=
-        "🎁 <b>Бонус от Рика!</b>\n\n"
-        "Подпишись на наш канал (https://t.me/basket_channel_xdxd) и получи <b>1 бесплатный бросок</b> в подарок.\n"
-        "Нажми кнопку ниже, чтобы проверить подписку и испытать удачу!",
+        caption=(
+            "🎁 <b>Бонус от Рика!</b>\n\n"
+            "Подпишись на наш канал (https://t.me/basket_channel_xdxd) и получи <b>1 бесплатный бросок</b> в подарок.\n"
+            "Нажми кнопку ниже, чтобы проверить подписку и испытать удачу!"
+        ),
         reply_markup=sub_check_kb(),
-        parse_mode ="HTML"
+        parse_mode="HTML"
     )
+
 @router.callback_query(F.data == "sub_check")
 async def callback_sub_check(callback_query, state: FSMContext):
     await callback_query.answer()
@@ -313,8 +304,8 @@ async def slots_menu(callback_query):
 
 @router.message(Command("testslots"))
 async def test_slots(message:Message,state:State):
-    spin_slots_logic(message,state)
-    slots_username_handler(message,state)
+    await spin_slots_logic(message,state)
+    await slots_username_handler(message,state)
 
 @router.callback_query(F.data == "slots_pay")
 async def slots_pay(callback_query):
@@ -331,11 +322,9 @@ async def slots_pay(callback_query):
     )
 
 async def spin_slots_logic(message: Message, state: FSMContext):
-    """Крутит слоты один раз. Вызывается после успешной оплаты."""
     dice_msg = await message.answer_dice(emoji="🎰")
     value = dice_msg.dice.value
 
-    # Любая комбинация 3 в ряд = выигрыш — просим юз
     if value in SLOTS_WINS:
         combo = SLOTS_WINS[value]
         await state.update_data(slots_combo=combo)
@@ -348,7 +337,6 @@ async def spin_slots_logic(message: Message, state: FSMContext):
         )
         return
 
-    # Всё остальное — проигрыш
     await message.answer("😢 **Проигрыш.** Попробуйте ещё раз!")
     kb = InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text="Крутить ещё за 8⭐", callback_data="slots_pay")]]
@@ -583,12 +571,12 @@ async def succ_pay(message: Message, state: FSMContext):
     if payload != "channel_support":
         user = get_user(message.from_user.id)
         if user:
-            referrer_id = user[2]
+            referrer_id = user.get("referrer_id")
             if referrer_id:
                 invite_user(referrer_id)
                 referrer = get_user(referrer_id)
                 if referrer:
-                    invited = referrer[3]
+                    invited = referrer.get("invited", 0)
                     try:
                         await message.bot.send_message(referrer_id, "✅ Твой реферал заплатил! +1 засчитан.")
                     except Exception:
@@ -597,7 +585,7 @@ async def succ_pay(message: Message, state: FSMContext):
                         try:
                             await message.bot.send_message(
                                 ADMIN_ID,
-                                f"🔔 Автозаявка на 15⭐!\nЮзер: @{referrer[1]}\nID: {referrer_id}\nЗасчитано: {invited}\nВыплатить: 15⭐"
+                                f"🔔 Автозаявка на 15⭐!\nЮзер: @{referrer.get('username')}\nID: {referrer_id}\nЗасчитано: {invited}\nВыплатить: 15⭐"
                             )
                         except Exception:
                             pass
