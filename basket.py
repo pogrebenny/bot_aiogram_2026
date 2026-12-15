@@ -11,7 +11,7 @@ from aiogram.types import LabeledPrice
 from info import Form
 from aiogram.filters import StateFilter
 import os
-import json
+import sqlite3
 from aiogram.types import FSInputFile
 load_dotenv()
 
@@ -36,65 +36,63 @@ SLOTS_WINS = {
     1:  "🅱️🅱️🅱️ (три бара)",
 }
 
-USERS_FILE = "users.json"
-
-# --- РАБОТА С JSON ---
+# --- БД ---
 def init_db():
-    if not os.path.exists(USERS_FILE):
-        with open(USERS_FILE, "w", encoding="utf-8") as f:
-            json.dump({}, f)
+    conn = sqlite3.connect("bot.db")
+    cur = conn.cursor()
+    cur.execute("""CREATE TABLE IF NOT EXISTS users (
+        user_id INTEGER PRIMARY KEY,
+        username TEXT,
+        referrer_id INTEGER,
+        invited INTEGER DEFAULT 0,
+        zayavka_sent INTEGER DEFAULT 0)""")
 
-def load_users():
-    if not os.path.exists(USERS_FILE):
-        return {}
-    with open(USERS_FILE, "r", encoding="utf-8") as f:
-        try:
-            return json.load(f)
-        except json.JSONDecodeError:
-            return {}
+    cur.execute("PRAGMA table_info(users)")
+    columns = [col[1] for col in cur.fetchall()]
+    if "free_ball_used" not in columns:
+        cur.execute("ALTER TABLE users ADD COLUMN free_ball_used INTEGER DEFAULT 0")
 
-def save_users(users):
-    with open(USERS_FILE, "w", encoding="utf-8") as f:
-        json.dump(users, f, ensure_ascii=False, indent=4)
+    conn.commit()
+    conn.close()
 
 def add_user(user_id, username, referrer_id=None):
-    users = load_users()
-    uid = str(user_id)
-    if uid not in users:
-        users[uid] = {
-            "username": username,
-            "referrer_id": referrer_id,
-            "invited": 0,
-            "zayavka_sent": 0,
-            "free_ball_used": 0
-        }
-    else:
-        users[uid]["username"] = username
-    save_users(users)
+    conn = sqlite3.connect("bot.db")
+    cur = conn.cursor()
+    cur.execute("""INSERT OR IGNORE INTO users (user_id, referrer_id, username) VALUES (?,?,?)""", (user_id, referrer_id, username))
+    conn.commit()
+    conn.close()
 
 def get_user(user_id):
-    users = load_users()
-    return users.get(str(user_id))
+    conn = sqlite3.connect("bot.db")
+    cur = conn.cursor()
+    cur.execute("""SELECT * FROM users WHERE user_id = ?""", (user_id,))
+    row = cur.fetchone()
+    conn.close()
+    return row
 
 def has_used_free_ball(user_id):
-    user = get_user(user_id)
-    if user and user.get("free_ball_used") == 1:
+    conn = sqlite3.connect("bot.db")
+    cur = conn.cursor()
+    cur.execute("SELECT free_ball_used FROM users WHERE user_id = ?", (user_id,))
+    row = cur.fetchone()
+    conn.close()
+    if row and row[0] == 1:
         return True
     return False
 
 def set_used_free_ball(user_id):
-    users = load_users()
-    uid = str(user_id)
-    if uid in users:
-        users[uid]["free_ball_used"] = 1
-        save_users(users)
+    conn = sqlite3.connect("bot.db")
+    cur = conn.cursor()
+    cur.execute("UPDATE users SET free_ball_used = 1 WHERE user_id = ?", (user_id,))
+    conn.commit()
+    conn.close()
 
 def invite_user(user_id):
-    users = load_users()
-    uid = str(user_id)
-    if uid in users:
-        users[uid]["invited"] = users[uid].get("invited", 0) + 1
-        save_users(users)
+    conn = sqlite3.connect("bot.db")
+    cur = conn.cursor()
+    cur.execute("""UPDATE users SET invited = invited + 1 WHERE user_id = ?""", (user_id,))
+    conn.commit()
+    conn.close()
 
 # --- КЛАВИАТУРЫ ---
 @router.message(Command("testboms"))
@@ -571,12 +569,12 @@ async def succ_pay(message: Message, state: FSMContext):
     if payload != "channel_support":
         user = get_user(message.from_user.id)
         if user:
-            referrer_id = user.get("referrer_id")
+            referrer_id = user[2]
             if referrer_id:
                 invite_user(referrer_id)
                 referrer = get_user(referrer_id)
                 if referrer:
-                    invited = referrer.get("invited", 0)
+                    invited = referrer[3]
                     try:
                         await message.bot.send_message(referrer_id, "✅ Твой реферал заплатил! +1 засчитан.")
                     except Exception:
@@ -585,7 +583,7 @@ async def succ_pay(message: Message, state: FSMContext):
                         try:
                             await message.bot.send_message(
                                 ADMIN_ID,
-                                f"🔔 Автозаявка на 15⭐!\nЮзер: @{referrer.get('username')}\nID: {referrer_id}\nЗасчитано: {invited}\nВыплатить: 15⭐"
+                                f"🔔 Автозаявка на 15⭐!\nЮзер: @{referrer[1]}\nID: {referrer_id}\nЗасчитано: {invited}\nВыплатить: 15⭐"
                             )
                         except Exception:
                             pass
