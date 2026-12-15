@@ -36,7 +36,7 @@ SLOTS_WINS = {
     1:  "🅱️🅱️🅱️ (три бара)",
 }
 
-USERS_FILE = "db2.json"
+USERS_FILE = "users.json"
 
 # --- РАБОТА С JSON ---
 def init_db():
