@@ -224,17 +224,19 @@ async def pay_basket4(callback_query):
     )
 
 # --- БЕСПЛАТНЫЙ БРОСОК ---
-@router.callback_query(F.data=="free_ball_menu")
-async def free_ball_def(message: Message):
+@router.callback_query(F.data == "free_ball_menu")
+async def callback_free_ball_menu(callback_query):
+    await callback_query.answer() 
     photo = FSInputFile("IMG_20261212_162408.jpg")
-    await message.answer_photo(
+    await callback_query.message.answer_photo(  
         photo=photo,
-        caption=
-        "🎁 <b>Бонус от Рика!</b>\n\n"
-        "Подпишись на наш канал (https://t.me/basket_channel_xdxd) и получи <b>1 бесплатный бросок</b> в подарок.\n"
-        "Нажми кнопку ниже, чтобы проверить подписку и испытать удачу!",
+        caption=(
+            "🎁 <b>Бонус от Рика!</b>\n\n"
+            "Подпишись на наш канал (https://t.me/basket_channel_xdxd) и получи <b>1 бесплатный бросок</b> в подарок.\n"
+            "Нажми кнопку ниже, чтобы проверить подписку и испытать удачу!"
+        ),
         reply_markup=sub_check_kb(),
-        parse_mode ="HTML"
+        parse_mode="HTML"
     )
     
 @router.message(Command("free_ball"))
